@@ -3,3 +3,7 @@
 # Python cache files
 __pycache__/
 *.py[cod]
+
+# Local optimization experiments and outputs
+/Dzanga_PPO_10_to_160/dzanga_bayesian.py
+/Dzanga_PPO_10_to_160/results/

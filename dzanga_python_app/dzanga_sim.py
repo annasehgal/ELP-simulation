@@ -51,6 +51,7 @@ DEFAULT_MIC_STRATEGY = 1
 DEFAULT_NUM_MICS = 80
 NUM_ELEPHANTS = 20
 NUM_POACHERS = 10
+RANGERS_PER_TOWN = 1
 POOL_SIZE = 2000
 
 RAD_NOLA_M = 3040
@@ -146,6 +147,13 @@ class Poacher:
 
 
 @dataclass
+class Ranger:
+    x: float
+    y: float
+    target: Optional[Poacher] = None
+
+
+@dataclass
 class Mic:
     x: float
     y: float
@@ -228,6 +236,9 @@ class DzangaSimulation:
             Zone(380 * SF_X, 750 * SF_Y, m2px(RAD_LIDJOMBO_M), "Lidjombo"),
             Zone(190 * SF_X, 120 * SF_Y, m2px(RAD_MOSSIPA_M), "Mossipa"),
         ]
+        self.rangers = [Ranger(z.x, z.y) for z in self.repulsors
+                        for _ in range(RANGERS_PER_TOWN)]
+        self.alert_queue: List[Poacher] = []
         self.attractor = Attractor(
             550 * SF_X,
             550 * SF_Y,
@@ -626,29 +637,38 @@ class DzangaSimulation:
                     if norm2(p.x - mic.x, p.y - mic.y) < self.mic_range_p:
                         mic.threat = True
                         p.is_targeted = True
-                        closest = min(
-                            self.repulsors,
-                            key=lambda z: norm2(p.x - z.x, p.y - z.y),
-                        )
-                        p.base_x = closest.x
-                        p.base_y = closest.y
-                        p.ranger_x = closest.x
-                        p.ranger_y = closest.y
+                        self.alert_queue.append(p)
+
+    def _dispatch_rangers(self) -> None:
+        while self.alert_queue:
+            available = [r for r in self.rangers if r.target is None]
+            if not available:
+                break
+            p = self.alert_queue.pop(0)
+            ranger = min(available, key=lambda r: norm2(p.x - r.x, p.y - r.y))
+            ranger.target = p
+            p.base_x, p.base_y = ranger.x, ranger.y
+            p.ranger_x, p.ranger_y = ranger.x, ranger.y
 
     def _move_rangers(self, step_r: float) -> None:
-        for p in self.poachers:
-            if not p.is_targeted or p.is_caught:
+        self._dispatch_rangers()
+        for ranger in self.rangers:
+            p = ranger.target
+            if p is None:
                 continue
-            dx = p.x - p.ranger_x
-            dy = p.y - p.ranger_y
+            dx = p.x - ranger.x
+            dy = p.y - ranger.y
             dist = norm2(dx, dy)
             if dist < m2px(500):
                 p.is_caught = True
                 p.caught_time = self.current_sim_time
+                ranger.target = None
             else:
                 ux, uy = safe_unit(dx, dy)
-                p.ranger_x += ux * step_r
-                p.ranger_y += uy * step_r
+                ranger.x += ux * min(step_r, dist)
+                ranger.y += uy * min(step_r, dist)
+                p.ranger_x, p.ranger_y = ranger.x, ranger.y
+        self._dispatch_rangers()
 
     def _poaching_check(self) -> StepEvents:
         events = StepEvents()
@@ -781,7 +801,7 @@ class DzangaApp:
             ("●", "yellow", "Threatened Elephant"),
             ("×", "red", "Poached Elephant"),
             ("●", "magenta", "Active Poacher"),
-            ("■", "white", "Active Ranger"),
+            ("◆", "#ffdf00", "Ranger"),
             ("★", "#00cc44", "Neutralized Poacher"),
             ("■", "#1976ff", "Mic (Idle)"),
             ("■", "white", "Mic (Detected)"),
@@ -921,16 +941,17 @@ class DzangaApp:
             ))
 
         self.poacher_ids = []
-        self.ranger_ids = []
+        self.ranger_ids = [self.canvas.create_polygon(
+            ranger.x, ranger.y - 8, ranger.x + 8, ranger.y,
+            ranger.x, ranger.y + 8, ranger.x - 8, ranger.y,
+            fill="#ffdf00", outline="black", width=2, tags="dynamic"
+        ) for ranger in self.sim.rangers]
         self.threat_line_ids = []
         for p in self.sim.poachers:
             r = 4
             self.poacher_ids.append(self.canvas.create_oval(
                 p.x - r, p.y - r, p.x + r, p.y + r,
                 fill="magenta", outline="white", tags="dynamic"
-            ))
-            self.ranger_ids.append(self.canvas.create_rectangle(
-                -20, -20, -10, -10, fill="white", outline="white", tags="dynamic"
             ))
             self.threat_line_ids.append(self.canvas.create_line(
                 0, 0, 0, 0, fill="red", dash=(7, 4), width=2,
@@ -982,27 +1003,26 @@ class DzangaApp:
             else:
                 self.canvas.itemconfigure(item, fill="#1976ff", outline="white")
 
-        for poacher_item, ranger_item, line_item, p in zip(
-                self.poacher_ids, self.ranger_ids, self.threat_line_ids, self.sim.poachers):
+        for item, ranger in zip(self.ranger_ids, self.sim.rangers):
+            self.canvas.coords(item, ranger.x, ranger.y - 8, ranger.x + 8, ranger.y,
+                               ranger.x, ranger.y + 8, ranger.x - 8, ranger.y)
+
+        for poacher_item, line_item, p in zip(
+                self.poacher_ids, self.threat_line_ids, self.sim.poachers):
             if p.is_caught:
                 r = 7
                 self.canvas.coords(poacher_item, p.x - r, p.y - r, p.x + r, p.y + r)
                 self.canvas.itemconfigure(poacher_item, fill="#00cc44", outline="#00cc44")
-                self.canvas.coords(ranger_item, -20, -20, -10, -10)
                 self.canvas.itemconfigure(line_item, state="hidden")
             else:
                 r = 4
                 self.canvas.coords(poacher_item, p.x - r, p.y - r, p.x + r, p.y + r)
                 self.canvas.itemconfigure(poacher_item, fill="magenta", outline="white")
-                if p.is_targeted:
-                    rr = 4
-                    self.canvas.coords(ranger_item, p.ranger_x - rr, p.ranger_y - rr,
-                                       p.ranger_x + rr, p.ranger_y + rr)
+                if p.is_targeted and p.ranger_x != -999.0:
                     self.canvas.coords(line_item, p.base_x, p.base_y,
                                        p.ranger_x, p.ranger_y, p.x, p.y)
                     self.canvas.itemconfigure(line_item, state="normal")
                 else:
-                    self.canvas.coords(ranger_item, -20, -20, -10, -10)
                     self.canvas.itemconfigure(line_item, state="hidden")
 
         self.report.configure(text=self.sim.report_text())
