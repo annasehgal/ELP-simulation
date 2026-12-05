@@ -202,7 +202,9 @@ def points_in_polygon(xs: np.ndarray, ys: np.ndarray,
 class DzangaSimulation:
     def __init__(self, mic_strategy: int = DEFAULT_MIC_STRATEGY,
                  num_mics: int = DEFAULT_NUM_MICS,
-                 seed: Optional[int] = None):
+                 seed: Optional[int] = None, num_poachers: int = NUM_POACHERS):
+        if num_poachers < 1:
+            raise ValueError("num_poachers must be positive")
         if mic_strategy not in STRATEGY_NAMES:
             raise ValueError("mic_strategy must be 1, 2, 3, or 4")
         if num_mics < 1:
@@ -250,7 +252,7 @@ class DzangaSimulation:
 
         self._build_park_grid()
         self.elephants = self._init_elephants(NUM_ELEPHANTS)
-        self.poachers = self._init_poachers(NUM_POACHERS)
+        self.poachers = self._init_poachers(num_poachers)
         self.pool_general, self.pool_elephant, self.pool_deep = self._make_position_pools()
         self.mics = self._place_mics(mic_strategy, num_mics)
 
@@ -853,8 +855,12 @@ class DzangaApp:
         self.mics_var = tk.StringVar(value=str(self.sim.requested_num_mics))
         tk.Spinbox(controls, from_=1, to=500, width=5, textvariable=self.mics_var).grid(row=1, column=4, padx=3)
 
+        tk.Label(controls, text="Poachers", bg=self.BG, fg="white").grid(row=0, column=5)
+        self.poachers_var = tk.StringVar(value=str(len(self.sim.poachers)))
+        tk.Spinbox(controls, from_=1, to=500, width=5, textvariable=self.poachers_var).grid(row=1, column=5, padx=3)
+
         tk.Button(controls, text="RESET", command=self.reset_simulation,
-                  bg="#444444", fg="white", width=8).grid(row=1, column=5, padx=(8, 0))
+                  bg="#444444", fg="white", width=8).grid(row=1, column=6, padx=(8, 0))
 
     def _load_background(self) -> None:
         image_path = Path(__file__).with_name("dzanga_sangha_updated_black.png")
@@ -962,10 +968,13 @@ class DzangaApp:
         try:
             strategy = int(self.strategy_var.get())
             num_mics = int(self.mics_var.get())
+            num_poachers = int(self.poachers_var.get())
         except ValueError:
             return
         num_mics = min(max(num_mics, 1), 500)
-        self.sim = DzangaSimulation(strategy, num_mics, seed=self.seed)
+        num_poachers = min(max(num_poachers, 1), 500)
+        self.poachers_var.set(str(num_poachers))
+        self.sim = DzangaSimulation(strategy, num_mics, seed=self.seed, num_poachers=num_poachers)
         self.last_real_time = time.perf_counter()
         self.paused = False
         self.pause_button.configure(text="PAUSE ||", bg="#cc3333")
@@ -1024,6 +1033,9 @@ class DzangaApp:
                     self.canvas.itemconfigure(line_item, state="normal")
                 else:
                     self.canvas.itemconfigure(line_item, state="hidden")
+
+        for item in self.ranger_ids:
+            self.canvas.tag_raise(item)
 
         self.report.configure(text=self.sim.report_text())
         self.mult_label.configure(text=f"{self.multiplier.get():.0f}x")
