@@ -1,0 +1,4 @@
+[submodule "dzanga_python_app/random select/aaron"]
+	path = dzanga_python_app/random select/aaron
+	url = https://github.com/aaronrobinsona/ELP-simulation.git
+	branch = ranger-shuffle
